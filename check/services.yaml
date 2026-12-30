@@ -1,0 +1,32 @@
+# Commons Services for the throwaway cluster: IAM, AWE and Master Data only.
+global:
+  baseDomain: check.example.org
+  keycloakBaseUrl: http://commons-keycloak
+  keycloakInternalUrl: http://commons-keycloak
+odk-central: {enabled: false}
+artifactory: {enabled: false}
+superset: {enabled: false}
+esignet: {enabled: false}
+mock-identity-system: {enabled: false}
+partner-management: {enabled: false}
+websub: {enabled: false}
+openg2p-inji-certify: {enabled: false}
+openg2p-inji-verify: {enabled: false}
+openg2p-audit-manager: {enabled: false}
+openg2p-consent-manager: {enabled: false}
+openg2p-staff-portal-ui: {enabled: false}
+masterData:
+  # As planned for the server: the job stays for the approval rules, but loads no geography and no lists.
+  geoSeed:
+    enabled: true
+    countryPack: XKM
+    load: {geo: false, codelists: false, samples: false}
+  masterDataUi:
+    image: {pullPolicy: IfNotPresent}
+    iamPublicUrl: http://commons-services-iam-staff-portal-api
+  masterDataAPI:
+    image: {pullPolicy: IfNotPresent}
+    catalogue:
+      auditManagerUrl: ""
+      websubHubUrl: ""
+      public: {enabled: true, rateLimitPerMinute: 0}

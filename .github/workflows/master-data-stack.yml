@@ -1,0 +1,144 @@
+name: Master Data stack check
+
+# Throwaway: public images and the public data pack in a cluster inside the runner. No secrets, no server.
+on:
+  push:
+    branches: [check-master-data-stack]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: master-data-stack
+  cancel-in-progress: true
+
+env:
+  API_BASE: openg2p/master-data-api:1.2.0
+  UI_COMMIT: 139fd47bd14d0901edbde9f9d37bda4d5f4acbfe
+  DATA_COMMIT: 87a8f579e3ebf9f0a17a178f98aaeb31a7b4d36e
+
+jobs:
+  stack:
+    if: github.repository == 'asmitonweb/mds'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Upstream sources and the data pack
+        run: |
+          fetch() { git init -q "$1" && git -C "$1" fetch -q --depth 1 "$2" "$3" && git -C "$1" checkout -q FETCH_HEAD; }
+          fetch upstream https://github.com/OpenG2P/master-data-service.git "$UI_COMMIT"
+          fetch data https://github.com/Centre-for-Open-Societal-Systems/openg2p-data.git "$DATA_COMMIT"
+          pip install -q psycopg2-binary boto3
+      - name: Build both images
+        run: |
+          docker build -q -f docker/ui.Dockerfile --build-arg BASE_IMAGE_VERSION="$UI_COMMIT" -t check/ui:1 . > ui.log 2>&1 &
+          docker build -f docker/api.Dockerfile --build-arg BASE_IMAGE="$API_BASE" -t check/api:1 .
+          wait $! || { cat ui.log; exit 1; }
+          docker image ls check/*
+      - name: Cluster
+        run: |
+          kind create cluster --name kind --wait 120s
+          kind load docker-image check/api:1 check/ui:1 --name kind
+          helm repo add openg2p https://openg2p.github.io/openg2p-helm
+          helm repo add istio https://istio-release.storage.googleapis.com/charts
+          helm install istio-base istio/base -n istio-system --create-namespace
+          kubectl create namespace agristack
+          for name in PG_PASSWORD KC_PASSWORD USER_PASSWORD; do
+            value="$(openssl rand -hex 16)"; echo "::add-mask::$value"; echo "$name=$value" >> "$GITHUB_ENV"
+          done
+      - name: PostgreSQL, Redis and Keycloak
+        run: |
+          kubectl -n agristack create secret generic commons-s3 --from-literal=root-user=none --from-literal=root-password=none
+          helm install commons openg2p/openg2p-commons-base --version 2.4.1 -n agristack -f check/base.yaml --timeout 15m --wait
+          echo "PG_PASSWORD=$(kubectl -n agristack get secret commons-postgresql -o jsonpath='{.data.postgres-password}' | base64 -d)" >> "$GITHUB_ENV"
+          echo "KC_PASSWORD=$(kubectl -n agristack get secret commons-keycloak -o jsonpath='{.data.admin-password}' | base64 -d)" >> "$GITHUB_ENV"
+      - name: IAM, AWE and Master Data 1.2.0
+        run: |
+          helm install commons-services openg2p/openg2p-commons-services --version 2.4.1 -n agristack -f check/services.yaml --timeout 15m --wait
+          kubectl -n agristack logs job/commons-services-masterdata-geo-seed --all-containers | tail -20
+          bash check/cluster.sh hosts
+          python3 check/stack.py users
+          python3 check/stack.py ready
+      - name: Upstream 1.2.0 filled with our pack
+        run: |
+          bash check/cluster.sh load geo,codelists | tail -25
+          bash check/cluster.sh psql -d master_data -c "UPDATE g2p_attributes SET visibility='public'" \
+            -c "INSERT INTO g2p_catalogue_state(key, text_value) VALUES ('geo.visibility','public') ON CONFLICT (key) DO UPDATE SET text_value='public'"
+          bash check/cluster.sh again
+          python3 check/stack.py snapshot out/plain
+      - name: Our image, first start
+        run: |
+          bash check/cluster.sh api check/api:1
+          python3 check/stack.py snapshot out/ours
+          python3 check/stack.py compare out/plain out/ours
+      - name: Our image, second start
+        if: success() || failure()
+        run: |
+          bash check/cluster.sh again
+          python3 check/stack.py snapshot out/ours-again
+          python3 check/stack.py compare out/ours out/ours-again
+      - name: Sign-in
+        if: success() || failure()
+        run: |
+          kubectl -n agristack set image deployment/commons-services-master-data-ui '*=check/ui:1'
+          kubectl -n agristack rollout status deployment/commons-services-master-data-ui --timeout=300s
+          python3 check/stack.py access
+          python3 check/stack.py screens
+      - name: Approval through AWE
+        if: success() || failure()
+        run: python3 check/stack.py publish awe AWE ours GENDER CROP_COMMODITY LIVESTOCK_BREED
+      - name: Approval by role
+        if: success() || failure()
+        run: |
+          bash check/cluster.sh mode permission
+          python3 check/stack.py publish permission ROLE ours MARITAL_STATUS SEED_VARIETY
+          bash check/cluster.sh mode awe
+          python3 check/stack.py snapshot out/ours-published
+      - name: Loading the pack again
+        if: success() || failure()
+        run: |
+          python3 check/stack.py drafts out
+          bash check/cluster.sh load codelists | tail -25
+          python3 check/stack.py drafts out
+      - name: Back to plain 1.2.0
+        if: success() || failure()
+        run: |
+          bash check/cluster.sh stop
+          for turn in 1 2; do bash check/cluster.sh psql -d master_data < deploy/sql/remove-coss-extension.sql; done
+          python3 check/stack.py only_schema out/removed
+          python3 check/stack.py same_schema out/plain out/removed
+          bash check/cluster.sh api "$API_BASE"
+          python3 check/stack.py publish awe PLAIN plain GENDER CROP_COMMODITY
+      - name: Ours once more after the clean-up
+        if: success() || failure()
+        run: |
+          bash check/cluster.sh api check/api:1
+          python3 check/stack.py publish awe AGAIN ours GENDER CROP_COMMODITY
+      - name: Our image on an empty database
+        if: success() || failure()
+        run: |
+          bash check/cluster.sh stop
+          bash check/cluster.sh psql -d postgres -c "ALTER DATABASE master_data RENAME TO master_data_old" -c "CREATE DATABASE master_data OWNER master_data_user"
+          bash check/cluster.sh psql -d master_data -c "CREATE EXTENSION IF NOT EXISTS pg_trgm"
+          bash check/cluster.sh api check/api:1
+          python3 check/stack.py only_schema out/empty
+          python3 check/stack.py same_schema out/ours out/empty
+      - name: What happened
+        if: always()
+        run: |
+          kubectl -n agristack get pods
+          kubectl -n agristack get events --sort-by=.lastTimestamp | grep -v Normal | tail -30
+          kubectl -n agristack logs deployment/commons-services-master-data-api --tail=60 || true
+          kubectl -n agristack logs deployment/commons-services-awe --tail=30 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: out
+          path: out
+          retention-days: 7

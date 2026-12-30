@@ -1,0 +1,8 @@
+# Commons Base for the throwaway cluster: PostgreSQL, Redis and Keycloak only.
+global:
+  baseDomain: check.example.org
+  keycloakBaseUrl: http://commons-keycloak
+kafka: {enabled: false}
+kafkaUi: {enabled: false}
+novu: {enabled: false}
+garage: {enabled: false}

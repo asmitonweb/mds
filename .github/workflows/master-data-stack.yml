@@ -49,15 +49,14 @@ jobs:
           helm repo add istio https://istio-release.storage.googleapis.com/charts
           helm install istio-base istio/base -n istio-system --create-namespace
           kubectl create namespace agristack
-          for name in PG_PASSWORD KC_PASSWORD USER_PASSWORD; do
-            value="$(openssl rand -hex 16)"; echo "::add-mask::$value"; echo "$name=$value" >> "$GITHUB_ENV"
-          done
+          value="$(openssl rand -hex 16)"; echo "::add-mask::$value"; echo "USER_PASSWORD=$value" >> "$GITHUB_ENV"
       - name: PostgreSQL, Redis and Keycloak
         run: |
           kubectl -n agristack create secret generic commons-s3 --from-literal=root-user=none --from-literal=root-password=none
           helm install commons openg2p/openg2p-commons-base --version 2.4.1 -n agristack -f check/base.yaml --timeout 15m --wait
-          echo "PG_PASSWORD=$(kubectl -n agristack get secret commons-postgresql -o jsonpath='{.data.postgres-password}' | base64 -d)" >> "$GITHUB_ENV"
-          echo "KC_PASSWORD=$(kubectl -n agristack get secret commons-keycloak -o jsonpath='{.data.admin-password}' | base64 -d)" >> "$GITHUB_ENV"
+          keep() { value="$(kubectl -n agristack get secret "$2" -o jsonpath="{.data.$3}" | base64 -d)"; echo "::add-mask::$value"; echo "$1=$value" >> "$GITHUB_ENV"; }
+          keep PG_PASSWORD commons-postgresql postgres-password
+          keep KC_PASSWORD commons-keycloak admin-password
       - name: IAM, AWE and Master Data 1.2.0
         run: |
           helm install commons-services openg2p/openg2p-commons-services --version 2.4.1 -n agristack -f check/services.yaml --timeout 15m --wait

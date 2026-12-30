@@ -147,7 +147,7 @@ def schema():
     parts = {
         "columns": "SELECT table_name||'.'||column_name||' '||data_type||' '||is_nullable||' '||coalesce(column_default,'') "
                    "FROM information_schema.columns WHERE table_schema='public' ORDER BY 1",
-        "triggers": "SELECT tgrelid::regclass||' '||pg_get_triggerdef(oid) FROM pg_trigger WHERE NOT tgisinternal ORDER BY 1",
+        "triggers": "SELECT tgrelid::regclass||' '||pg_get_triggerdef(oid)||' '||tgenabled::text FROM pg_trigger WHERE NOT tgisinternal ORDER BY 1",
         "functions": "SELECT p.proname||' '||md5(pg_get_functiondef(p.oid)) FROM pg_proc p JOIN pg_namespace n ON "
                      "n.oid=p.pronamespace LEFT JOIN pg_depend d ON d.objid=p.oid AND d.deptype='e' WHERE "
                      "n.nspname='public' AND d.objid IS NULL AND p.prokind='f' ORDER BY 1",

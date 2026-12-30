@@ -117,6 +117,7 @@ jobs:
           bash check/cluster.sh stop
           for turn in 1 2; do bash check/cluster.sh psql -d master_data < deploy/sql/remove-coss-extension.sql; done
           python3 check/stack.py only_schema out/removed
+          bash check/cluster.sh psql -d master_data -Atc "SELECT list_code, version_no, attribute_schema->'properties' ? 'mds_id' FROM g2p_list_versions WHERE status='PUBLISHED' AND version_no > 1 ORDER BY 1"
           python3 check/stack.py same_schema out/plain out/removed
           bash check/cluster.sh api "$API_BASE"
           python3 check/stack.py publish awe PLAIN plain GENDER CROP_COMMODITY

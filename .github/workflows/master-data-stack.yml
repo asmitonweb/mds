@@ -111,12 +111,6 @@ jobs:
           bash check/cluster.sh mode awe
           python3 check/stack.py snapshot out/ours-published
           python3 check/readers.py out/readers-ours.json out/readers-plain.json
-      - name: Loading the pack again
-        if: ${{ !cancelled() && steps.filled.outcome == 'success' }}
-        run: |
-          python3 check/stack.py drafts out
-          bash check/cluster.sh load codelists | tail -25
-          python3 check/stack.py drafts out
       - name: Back to plain 1.2.0
         if: ${{ !cancelled() && steps.filled.outcome == 'success' }}
         run: |
@@ -132,6 +126,12 @@ jobs:
         run: |
           bash check/cluster.sh api check/api:1
           python3 check/stack.py publish awe AGAIN ours GENDER CROP_COMMODITY
+      - name: Loading the pack again
+        if: ${{ !cancelled() && steps.filled.outcome == 'success' }}
+        run: |
+          python3 check/stack.py drafts out
+          bash check/cluster.sh load codelists | tail -25
+          python3 check/stack.py drafts out
       - name: Our image on an empty database
         if: ${{ !cancelled() && steps.filled.outcome == 'success' }}
         run: |

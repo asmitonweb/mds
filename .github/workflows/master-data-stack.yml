@@ -57,6 +57,9 @@ jobs:
         run: |
           kubectl -n agristack create secret generic commons-s3 --from-literal=root-user=none --from-literal=root-password=none
           helm install commons openg2p/openg2p-commons-base --version 2.4.1 -n agristack -f check/base.yaml --timeout 15m --wait
+          kubectl -n agristack set env statefulset/commons-keycloak KC_HOSTNAME- KC_HOSTNAME_URL=http://commons-keycloak KC_HOSTNAME_ADMIN_URL=http://commons-keycloak KC_HOSTNAME_STRICT_HTTPS=false
+          kubectl -n agristack rollout status statefulset/commons-keycloak --timeout=300s
+          kubectl -n agristack run issuer --rm -i --restart=Never --image=curlimages/curl:8.11.1 -- -s http://commons-keycloak/realms/staff/.well-known/openid-configuration | cut -c1-120
           keep() { value="$(kubectl -n agristack get secret "$2" -o jsonpath="{.data.$3}" | base64 -d)"; echo "::add-mask::$value"; echo "$1=$value" >> "$GITHUB_ENV"; }
           keep PG_PASSWORD commons-postgresql postgres-password
           keep KC_PASSWORD commons-keycloak admin-password

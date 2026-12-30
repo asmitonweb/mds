@@ -34,7 +34,12 @@ jobs:
           fetch() { git init -q "$1" && git -C "$1" fetch -q --depth 1 "$2" "$3" && git -C "$1" checkout -q FETCH_HEAD; }
           fetch upstream https://github.com/OpenG2P/master-data-service.git "$UI_COMMIT"
           fetch data https://github.com/Centre-for-Open-Societal-Systems/openg2p-data.git "$DATA_COMMIT"
-          pip install -q psycopg2-binary boto3
+          pip install -q psycopg2-binary boto3 httpx
+          mkdir readers
+          get() { curl -fsSL -o "readers/$1" "https://raw.githubusercontent.com/$2"; }
+          get master_data_client.py OpenG2P/registry-platform/1.3.2/core/openg2p-registry-core/src/openg2p_registry_core/helpers/master_data_client.py
+          get farmer_master_data.py Centre-for-Open-Societal-Systems/farmer-registry/develop_agristack/farmer-extension/src/openg2p_registry_farmer_extension/register_domain/services/master_data.py
+          get livestock_master_data_lists.py Centre-for-Open-Societal-Systems/livestock-registry/develop_agristack/livestock-extension/src/openg2p_registry_livestock_extension/master_data_lists.py
       - name: Build both images
         run: |
           docker build -q -f docker/ui.Dockerfile --build-arg BASE_IMAGE_VERSION="$UI_COMMIT" -t check/ui:1 . > ui.log 2>&1 &
@@ -45,8 +50,7 @@ jobs:
           kind create cluster --name kind --wait 120s
           kind load docker-image check/api:1 check/ui:1 --name kind
           helm repo add openg2p https://openg2p.github.io/openg2p-helm
-          helm repo add istio https://istio-release.storage.googleapis.com/charts
-          helm install istio-base istio/base -n istio-system --create-namespace
+          kubectl apply --server-side -f https://raw.githubusercontent.com/istio/istio/1.24.2/manifests/charts/base/files/crd-all.gen.yaml
           kubectl create namespace agristack
           value="$(openssl rand -hex 16)"; echo "::add-mask::$value"; echo "USER_PASSWORD=$value" >> "$GITHUB_ENV"
       - name: PostgreSQL, Redis and Keycloak
@@ -71,6 +75,7 @@ jobs:
             -c "INSERT INTO g2p_catalogue_state(key, text_value) VALUES ('geo.visibility','public') ON CONFLICT (key) DO UPDATE SET text_value='public'"
           bash check/cluster.sh again
           python3 check/stack.py snapshot out/plain
+          python3 check/readers.py out/readers-plain.json
       - name: Our image, first start
         run: |
           bash check/cluster.sh api check/api:1
@@ -99,6 +104,7 @@ jobs:
           python3 check/stack.py publish permission ROLE ours MARITAL_STATUS SEED_VARIETY
           bash check/cluster.sh mode awe
           python3 check/stack.py snapshot out/ours-published
+          python3 check/readers.py out/readers-ours.json out/readers-plain.json
       - name: Loading the pack again
         if: ${{ !cancelled() && steps.filled.outcome == 'success' }}
         run: |
@@ -114,6 +120,7 @@ jobs:
           python3 check/stack.py same_schema out/plain out/removed
           bash check/cluster.sh api "$API_BASE"
           python3 check/stack.py publish awe PLAIN plain GENDER CROP_COMMODITY
+          python3 check/readers.py out/readers-back.json out/readers-ours.json
       - name: Ours once more after the clean-up
         if: ${{ !cancelled() && steps.filled.outcome == 'success' }}
         run: |

@@ -83,7 +83,10 @@ jobs:
         run: |
           bash check/cluster.sh api check/api:1
           python3 check/stack.py snapshot out/ours
-          python3 check/stack.py compare out/plain out/ours
+          python3 check/stack.py compare out/plain out/ours \
+            'catalogue-geo-units.json:\[\]\.attributes new' 'catalogue-lists.json:\[\]\.table_type new' \
+            'catalogue-values.json:\.\w+\.list\.list\.table_type new' 'schema.json:\.\w+ new ' \
+            'tables.json:\.g2p_list_code_counters new'
       - name: Our image, second start
         if: ${{ !cancelled() && steps.filled.outcome == 'success' }}
         run: |

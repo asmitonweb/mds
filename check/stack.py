@@ -135,7 +135,8 @@ def tables():
     result = {}
     for name in names:
         ours = {"g2p_attributes": "- 'table_type'", "g2p_geo_version_units": "- 'attributes'",
-                "g2p_geo_level_values": "- 'attributes'"}.get(name, "")
+                "g2p_geo_level_values": "- 'attributes'",
+                "g2p_catalogue_state": "- 'updated_at'"}.get(name, "")
         result[name] = sql(f"SELECT count(*) || ' ' || coalesce(md5(string_agg(h, '' ORDER BY h)), '') FROM "
                            f"(SELECT md5((to_jsonb(t) {ours})::text) AS h FROM {name} t) x")
     return result
@@ -218,7 +219,7 @@ def differences(before, after, path=""):
 
 
 def compare(first, second, *allowed):
-    """allowed: 'file:path kind' differences that are expected, matched on their beginning."""
+    """allowed: patterns for 'file:path kind' differences that are expected."""
     for file in sorted(path.name for path in Path(first).glob("*.json")):
         before, after = (json.loads(Path(folder, file).read_text(encoding="utf-8")) for folder in (first, second))
         if file == "schema.json":
@@ -231,7 +232,7 @@ def compare(first, second, *allowed):
             for path, kind, value in differences(before, after):
                 found.setdefault(f"{path} {kind}", []).append(str(value)[:200])
             found = {key: len(value) if len(value) > 1 else value[0] for key, value in found.items()}
-        unexpected = [key for key in found if not any(f"{file}:{key}".startswith(one) for one in allowed)]
+        unexpected = [key for key in found if not any(re.match(one, f"{file}:{key}") for one in allowed)]
         for key, value in list(found.items())[:40]:
             print(f"  {file}:{key}  ({value})")
         check(f"{second} against {first}: {file} is the same apart from what is expected", not unexpected, unexpected[:10])
@@ -296,6 +297,13 @@ def sign_in(name):
 
 def screens():
     ui = "http://commons-services-master-data-ui"
+    for _ in range(40):  # the old pod leaves the service a little after the new one is ready
+        try:
+            if urllib.request.urlopen(ui, timeout=5).status == 200:
+                break
+        except OSError:
+            time.sleep(3)
+    time.sleep(10)
     for path in ("/api/me", "/api/permissions"):
         status, _, body = hop(ui + path, {})
         check(f"without sign-in {path} is refused", status == 401, (status, body))
@@ -345,11 +353,15 @@ def decide(mode, code, version, action):
 
 def change(mode, code, value, ours):
     """A new value in an existing list: draft, submit, reject, submit again, approve."""
-    draft = call("/catalogue/create_list_draft", {"list_code": code, "change_note": "check"})["response_payload"]
-    version = (draft.get("draft") or draft.get("version"))["version_no"]
-    sent = {"value_code": value, "display": "Check value"}
-    call("/catalogue/upsert_draft_values", {"list_code": code, "values": [sent]})
+    rows = pages("/catalogue/get_list_values", {"list_code": code, "version": "latest"}, "values")
+    like = next(row for row in rows if not row["value_code"].startswith("CHECK_"))
+    drop = {"mds_id", "certification_status"} if ours else {"mds_id"}
+    sent = {"value_code": value, "display": "Check value", "parent_code": like.get("parent_code"),
+            "attributes": {k: v for k, v in (like.get("attributes") or {}).items() if k not in drop}}
     for action in ("reject", "approve"):
+        draft = call("/catalogue/create_list_draft", {"list_code": code, "change_note": "check"})["response_payload"]
+        version = (draft.get("draft") or draft.get("version"))["version_no"]
+        call("/catalogue/upsert_draft_values", {"list_code": code, "values": [sent]})
         call("/catalogue/submit_draft", {"list_code": code, "change_note": "check"})
         decide(mode, code, version, action)
     published(code, value, version, ours)

@@ -40,7 +40,6 @@ jobs:
           docker build -q -f docker/ui.Dockerfile --build-arg BASE_IMAGE_VERSION="$UI_COMMIT" -t check/ui:1 . > ui.log 2>&1 &
           docker build -f docker/api.Dockerfile --build-arg BASE_IMAGE="$API_BASE" -t check/api:1 .
           wait $! || { cat ui.log; exit 1; }
-          docker image ls check/*
       - name: Cluster
         run: |
           kind create cluster --name kind --wait 120s
@@ -65,6 +64,7 @@ jobs:
           python3 check/stack.py users
           python3 check/stack.py ready
       - name: Upstream 1.2.0 filled with our pack
+        id: filled
         run: |
           bash check/cluster.sh load geo,codelists | tail -25
           bash check/cluster.sh psql -d master_data -c "UPDATE g2p_attributes SET visibility='public'" \
@@ -77,36 +77,36 @@ jobs:
           python3 check/stack.py snapshot out/ours
           python3 check/stack.py compare out/plain out/ours
       - name: Our image, second start
-        if: success() || failure()
+        if: ${{ !cancelled() && steps.filled.outcome == 'success' }}
         run: |
           bash check/cluster.sh again
           python3 check/stack.py snapshot out/ours-again
           python3 check/stack.py compare out/ours out/ours-again
       - name: Sign-in
-        if: success() || failure()
+        if: ${{ !cancelled() && steps.filled.outcome == 'success' }}
         run: |
           kubectl -n agristack set image deployment/commons-services-master-data-ui '*=check/ui:1'
           kubectl -n agristack rollout status deployment/commons-services-master-data-ui --timeout=300s
           python3 check/stack.py access
           python3 check/stack.py screens
       - name: Approval through AWE
-        if: success() || failure()
+        if: ${{ !cancelled() && steps.filled.outcome == 'success' }}
         run: python3 check/stack.py publish awe AWE ours GENDER CROP_COMMODITY LIVESTOCK_BREED
       - name: Approval by role
-        if: success() || failure()
+        if: ${{ !cancelled() && steps.filled.outcome == 'success' }}
         run: |
           bash check/cluster.sh mode permission
           python3 check/stack.py publish permission ROLE ours MARITAL_STATUS SEED_VARIETY
           bash check/cluster.sh mode awe
           python3 check/stack.py snapshot out/ours-published
       - name: Loading the pack again
-        if: success() || failure()
+        if: ${{ !cancelled() && steps.filled.outcome == 'success' }}
         run: |
           python3 check/stack.py drafts out
           bash check/cluster.sh load codelists | tail -25
           python3 check/stack.py drafts out
       - name: Back to plain 1.2.0
-        if: success() || failure()
+        if: ${{ !cancelled() && steps.filled.outcome == 'success' }}
         run: |
           bash check/cluster.sh stop
           for turn in 1 2; do bash check/cluster.sh psql -d master_data < deploy/sql/remove-coss-extension.sql; done
@@ -115,12 +115,12 @@ jobs:
           bash check/cluster.sh api "$API_BASE"
           python3 check/stack.py publish awe PLAIN plain GENDER CROP_COMMODITY
       - name: Ours once more after the clean-up
-        if: success() || failure()
+        if: ${{ !cancelled() && steps.filled.outcome == 'success' }}
         run: |
           bash check/cluster.sh api check/api:1
           python3 check/stack.py publish awe AGAIN ours GENDER CROP_COMMODITY
       - name: Our image on an empty database
-        if: success() || failure()
+        if: ${{ !cancelled() && steps.filled.outcome == 'success' }}
         run: |
           bash check/cluster.sh stop
           bash check/cluster.sh psql -d postgres -c "ALTER DATABASE master_data RENAME TO master_data_old" -c "CREATE DATABASE master_data OWNER master_data_user"
